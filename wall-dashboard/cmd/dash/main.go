@@ -8,19 +8,25 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"oldtabletdash/internal/config"
 	"oldtabletdash/internal/ha"
+	"oldtabletdash/internal/prompts"
 	"oldtabletdash/internal/rss"
 	"oldtabletdash/internal/theming"
 	"oldtabletdash/internal/web"
 )
 
 type options struct {
-	RSSRefresh int    `json:"rss_refresh"`
-	LogLevel   string `json:"log_level"`
+	RSSRefresh   int    `json:"rss_refresh"`
+	LogLevel     string `json:"log_level"`
+	PromptsURL   string `json:"prompts_url"`
+	PromptsToken string `json:"prompts_token"`
+	PromptsPoll  int    `json:"prompts_poll"`
+	PromptsSound bool   `json:"prompts_sound"`
 }
 
 func main() {
@@ -72,6 +78,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	pc := prompts.New(opts.PromptsURL, opts.PromptsToken, time.Duration(opts.PromptsPoll)*time.Second, log)
+	go pc.Run(ctx)
+	if pc.Enabled() {
+		log.Info("remote prompts enabled", "poll", opts.PromptsPoll)
+	}
+
 	go hac.Run(ctx)
 
 	themeTick := 30 * time.Second
@@ -102,12 +114,12 @@ func main() {
 
 	ingress := &http.Server{
 		Addr:              ingressAddr,
-		Handler:           web.New(store, hac, feeds, log, true).Handler(),
+		Handler:           web.New(store, hac, feeds, pc, opts.PromptsSound, log, true).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	tablet := &http.Server{
 		Addr:              tabletAddr,
-		Handler:           web.New(store, hac, feeds, log, false).Handler(),
+		Handler:           web.New(store, hac, feeds, pc, opts.PromptsSound, log, false).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -138,13 +150,30 @@ func main() {
 }
 
 func loadOptions() options {
-	o := options{RSSRefresh: 600, LogLevel: "info"}
+	o := options{RSSRefresh: 600, LogLevel: "info", PromptsPoll: 3, PromptsSound: true}
 	b, err := os.ReadFile("/data/options.json")
 	if err == nil {
 		_ = json.Unmarshal(b, &o)
 	}
+	if v := os.Getenv("PROMPTS_URL"); v != "" {
+		o.PromptsURL = v
+	}
+	if v := os.Getenv("PROMPTS_TOKEN"); v != "" {
+		o.PromptsToken = v
+	}
+	if v := os.Getenv("PROMPTS_POLL"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			o.PromptsPoll = n
+		}
+	}
+	if v := os.Getenv("PROMPTS_SOUND"); v != "" {
+		o.PromptsSound = v != "0" && v != "false"
+	}
 	if o.RSSRefresh <= 0 {
 		o.RSSRefresh = 600
+	}
+	if o.PromptsPoll < 1 || o.PromptsPoll > 60 {
+		o.PromptsPoll = 3
 	}
 	return o
 }

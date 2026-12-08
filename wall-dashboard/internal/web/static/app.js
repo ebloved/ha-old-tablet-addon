@@ -43,6 +43,8 @@
   var grid = document.getElementById('grid');
   var dot = document.getElementById('status');
   var toastEl = document.getElementById('toast');
+  var promptBadge = document.getElementById('prompts-badge');
+  var promptCount = document.getElementById('prompts-count');
 
   var cfg = null;
   var states = {};
@@ -52,6 +54,15 @@
   var reloading = false;
   var noTokenShown = false;
   var camTimers = [];
+
+  var promptItems = [];
+  var promptKnown = {};
+  var promptDismissed = {};
+  var promptShown = '';
+  var promptBusy = false;
+  var promptAnswers = {};
+  var audioCtx = null;
+  var audioReady = false;
 
   function api(path, opts) {
     opts = opts || {};
@@ -185,6 +196,31 @@
     node.style.gridRow = (w.y || 0) + 1 + ' / span ' + Math.min(6, w.h || 1);
 
     if (w.type === 'spacer') {
+      return node;
+    }
+
+    if (w.type === 'iframe') {
+      var frame = document.createElement('iframe');
+      frame.className = 'frame';
+      frame.src = w.url || '';
+      frame.setAttribute('sandbox', w.sandbox || 'allow-scripts allow-forms allow-popups');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.setAttribute('loading', 'lazy');
+      var fname = document.createElement('div');
+      fname.className = 'name';
+      fname.textContent = w.name || 'Страница';
+      var fbtn = document.createElement('button');
+      fbtn.className = 'frame-open';
+      fbtn.type = 'button';
+      fbtn.textContent = '\u2922';
+      fbtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        openFrame(w);
+      });
+      node.appendChild(frame);
+      node.appendChild(fname);
+      node.appendChild(fbtn);
       return node;
     }
 
@@ -494,6 +530,458 @@
       .catch(function () {});
   }
 
+  // ---- iframe tiles -----------------------------------------------------
+
+  function frameSandbox(w) {
+    return w.sandbox || 'allow-scripts allow-forms allow-popups';
+  }
+
+  function openFrame(w) {
+    var old = document.querySelector('.frame-overlay');
+    if (old && old.parentNode) {
+      old.parentNode.removeChild(old);
+    }
+    var overlay = document.createElement('div');
+    overlay.className = 'frame-overlay';
+    var bar = document.createElement('div');
+    bar.className = 'frame-bar';
+    var title = document.createElement('div');
+    title.className = 'frame-title';
+    title.textContent = w.name || 'Страница';
+    var open = document.createElement('a');
+    open.className = 'frame-link';
+    open.href = w.url || '#';
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.textContent = 'В новой вкладке';
+    var close = document.createElement('button');
+    close.className = 'frame-close';
+    close.type = 'button';
+    close.textContent = 'Закрыть';
+    close.addEventListener('click', function () {
+      if (overlay.parentNode) {
+        overlay.parentNode.removeChild(overlay);
+      }
+    });
+    bar.appendChild(title);
+    bar.appendChild(open);
+    bar.appendChild(close);
+    var frame = document.createElement('iframe');
+    frame.className = 'frame-full';
+    frame.src = w.url || '';
+    frame.setAttribute('sandbox', frameSandbox(w));
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    overlay.appendChild(bar);
+    overlay.appendChild(frame);
+    document.body.appendChild(overlay);
+  }
+
+  // ---- remote prompts ---------------------------------------------------
+
+  function beep() {
+    if (!audioCtx) {
+      return;
+    }
+    try {
+      var now = audioCtx.currentTime;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function unlockAudio() {
+    if (audioReady) {
+      return;
+    }
+    audioReady = true;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) {
+        return;
+      }
+      audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended' && audioCtx.resume) {
+        audioCtx.resume();
+      }
+    } catch (e) {
+      audioCtx = null;
+    }
+  }
+
+  function updatePromptBadge() {
+    if (!promptBadge || !promptCount) {
+      return;
+    }
+    var n = promptItems.length;
+    promptCount.textContent = String(n);
+    promptBadge.hidden = n === 0;
+  }
+
+  function currentPrompt() {
+    for (var i = 0; i < promptItems.length; i++) {
+      if (!promptDismissed[promptItems[i].id]) {
+        return promptItems[i];
+      }
+    }
+    return null;
+  }
+
+  function closePromptModal() {
+    var o = document.querySelector('.prompt-overlay');
+    if (o && o.parentNode) {
+      o.parentNode.removeChild(o);
+    }
+    promptShown = '';
+    promptBusy = false;
+  }
+
+  function applyPrompts(items) {
+    if (!cfg || !cfg.prompts) {
+      promptItems = [];
+      updatePromptBadge();
+      closePromptModal();
+      return;
+    }
+    var list = [];
+    var seen = {};
+    var fresh = false;
+    if (items && items.length) {
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (!it || !it.id || (it.kind !== 'question' && it.kind !== 'permission')) {
+          continue;
+        }
+        if (seen[it.id]) {
+          continue;
+        }
+        seen[it.id] = true;
+        list.push(it);
+        if (!promptKnown[it.id]) {
+          promptKnown[it.id] = true;
+          fresh = true;
+        }
+      }
+    }
+    var present = {};
+    for (var j = 0; j < list.length; j++) {
+      present[list[j].id] = true;
+    }
+    for (var id in promptDismissed) {
+      if (!present[id]) {
+        delete promptDismissed[id];
+      }
+    }
+    promptItems = list;
+    updatePromptBadge();
+    if (fresh && cfg.prompts_sound) {
+      beep();
+    }
+    var cur = currentPrompt();
+    if (!cur) {
+      closePromptModal();
+      return;
+    }
+    if (promptShown !== cur.id) {
+      promptAnswers = {};
+      renderPrompt(cur);
+    }
+  }
+
+  function promptEl(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) {
+      node.className = cls;
+    }
+    if (text != null) {
+      node.textContent = text;
+    }
+    return node;
+  }
+
+  function renderPrompt(item) {
+    closePromptModal();
+    promptShown = item.id;
+    promptBusy = false;
+
+    var overlay = promptEl('div', 'prompt-overlay');
+    var card = promptEl('div', 'prompt-card');
+    var head = promptEl('div', 'prompt-head');
+    head.appendChild(promptEl('div', 'prompt-title', item.title || 'Запрос'));
+    head.appendChild(
+      promptEl('div', 'prompt-meta', [item.source, item.session].filter(Boolean).join(' · '))
+    );
+    card.appendChild(head);
+
+    var scroll = promptEl('div', 'prompt-scroll');
+    if (item.context) {
+      scroll.appendChild(promptEl('div', 'prompt-context', item.context));
+    }
+    if (item.body) {
+      scroll.appendChild(promptEl('div', 'prompt-body', item.body));
+    }
+
+    if (item.kind === 'permission') {
+      scroll.appendChild(renderPermission(item));
+    } else {
+      var fields = item.fields || [];
+      for (var i = 0; i < fields.length; i++) {
+        scroll.appendChild(renderPromptField(item, fields[i]));
+      }
+    }
+    card.appendChild(scroll);
+
+    var foot = promptEl('div', 'prompt-foot');
+    var actionable = false;
+    if (item.kind !== 'permission') {
+      var inspect = item.fields || [];
+      for (var fi = 0; fi < inspect.length; fi++) {
+        var inf = inspect[fi];
+        if (inf.type === 'boolean' || (inf.options && inf.options.length)) {
+          actionable = true;
+          break;
+        }
+      }
+    }
+    if (item.kind !== 'permission' && actionable) {
+      var submit = promptEl('button', 'prompt-primary', 'Ответить');
+      submit.type = 'button';
+      submit.addEventListener('click', function () {
+        submitPrompt(item);
+      });
+      foot.appendChild(submit);
+    }
+    var open = promptEl('button', 'prompt-secondary', 'Открыть сессию');
+    open.type = 'button';
+    open.addEventListener('click', function () {
+      focusPrompt(item);
+    });
+    foot.appendChild(open);
+    if (item.link) {
+      var br = document.createElement('a');
+      br.className = 'prompt-secondary prompt-link';
+      br.href = item.link;
+      br.target = '_blank';
+      br.rel = 'noopener noreferrer';
+      br.textContent = 'В браузере';
+      foot.appendChild(br);
+    }
+    var later = promptEl('button', 'prompt-secondary', 'Позже');
+    later.type = 'button';
+    later.addEventListener('click', function () {
+      promptDismissed[item.id] = true;
+      closePromptModal();
+    });
+    foot.appendChild(later);
+    card.appendChild(foot);
+
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+  }
+
+  function renderPermission(item) {
+    var box = promptEl('div', 'prompt-permission');
+    if (item.action) {
+      box.appendChild(promptEl('div', 'prompt-action', item.action));
+    }
+    var resources = item.resources || [];
+    if (resources.length) {
+      var pre = promptEl('pre', 'prompt-resources', resources.join('\n'));
+      box.appendChild(pre);
+    }
+    var row = promptEl('div', 'prompt-decisions');
+    var once = promptEl('button', 'prompt-once', 'Один раз');
+    once.type = 'button';
+    once.addEventListener('click', function () {
+      sendPrompt(item, { choice: 'once' });
+    });
+    var no = promptEl('button', 'prompt-no', 'Нет');
+    no.type = 'button';
+    no.addEventListener('click', function () {
+      sendPrompt(item, { choice: 'reject' });
+    });
+    row.appendChild(once);
+    row.appendChild(no);
+    box.appendChild(row);
+    return box;
+  }
+
+  function renderPromptField(item, field) {
+    var box = promptEl('div', 'prompt-question');
+    var title = promptEl('div', 'prompt-q-title', field.title || field.key);
+    if (field.required) {
+      title.appendChild(promptEl('span', 'prompt-req', ' *'));
+    }
+    box.appendChild(title);
+    if (field.description) {
+      box.appendChild(promptEl('div', 'prompt-q-desc', field.description));
+    }
+
+    var options = field.options || [];
+    if (field.type === 'boolean') {
+      options = [
+        { value: 'true', label: 'Да' },
+        { value: 'false', label: 'Нет' }
+      ];
+    }
+    if (!options.length) {
+      box.appendChild(
+        promptEl('div', 'prompt-q-note', 'Свободный ответ — в сессии.')
+      );
+      return box;
+    }
+
+    var opts = promptEl('div', 'prompt-options');
+    for (var i = 0; i < options.length; i++) {
+      (function (opt) {
+        var btn = promptEl('button', 'prompt-opt');
+        btn.type = 'button';
+        btn.appendChild(promptEl('span', 'prompt-opt-label', opt.label || opt.value));
+        if (opt.description) {
+          btn.appendChild(promptEl('span', 'prompt-opt-desc', opt.description));
+        }
+        btn.addEventListener('click', function () {
+          togglePromptOption(field, opt.value, btn, opts);
+        });
+        opts.appendChild(btn);
+      })(options[i]);
+    }
+    box.appendChild(opts);
+    return box;
+  }
+
+  function togglePromptOption(field, value, btn, group) {
+    if (field.type === 'multiselect') {
+      var arr = promptAnswers[field.key];
+      if (!arr || !arr.length) {
+        arr = [];
+      }
+      var idx = arr.indexOf(value);
+      if (idx >= 0) {
+        arr.splice(idx, 1);
+      } else {
+        arr.push(value);
+      }
+      promptAnswers[field.key] = arr;
+      btn.classList.toggle('sel');
+      return;
+    }
+    promptAnswers[field.key] = value;
+    var kids = group.querySelectorAll('.prompt-opt');
+    for (var i = 0; i < kids.length; i++) {
+      kids[i].classList.remove('sel');
+    }
+    btn.classList.add('sel');
+  }
+
+  function submitPrompt(item) {
+    var fields = item.fields || [];
+    for (var i = 0; i < fields.length; i++) {
+      var field = fields[i];
+      if (!field.required) {
+        continue;
+      }
+      var value = promptAnswers[field.key];
+      if (value == null || value === '' || (value.length === 0 && typeof value !== 'string')) {
+        toast('Ответьте на все вопросы');
+        return;
+      }
+    }
+    sendPrompt(item, { answers: promptAnswers });
+  }
+
+  function sendPrompt(item, payload) {
+    if (promptBusy) {
+      return;
+    }
+    promptBusy = true;
+    payload.id = item.id;
+    api('api/prompts/reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
+        });
+      })
+      .then(function (res) {
+        if (!res.ok || !res.data || !res.data.ok) {
+          throw new Error((res.data && res.data.error) || 'failed');
+        }
+        removePrompt(item.id);
+        closePromptModal();
+        toast('Отправлено');
+        applyPrompts(promptItems);
+      })
+      .catch(function () {
+        promptBusy = false;
+        toast('Не удалось отправить');
+      });
+  }
+
+  function focusPrompt(item) {
+    api('api/prompts/focus', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: item.id })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) {
+          return { ok: r.ok, data: d };
+        });
+      })
+      .then(function (res) {
+        var data = res.data || {};
+        if (data.ok) {
+          promptDismissed[item.id] = true;
+          closePromptModal();
+          toast('Открыто');
+          return;
+        }
+        toast(data.url ? 'Не удалось — используйте «В браузере»' : 'Не удалось открыть');
+      })
+      .catch(function () {
+        toast('Не удалось открыть');
+      });
+  }
+
+  function removePrompt(id) {
+    var out = [];
+    for (var i = 0; i < promptItems.length; i++) {
+      if (promptItems[i].id !== id) {
+        out.push(promptItems[i]);
+      }
+    }
+    promptItems = out;
+    delete promptDismissed[id];
+    updatePromptBadge();
+  }
+
+  function loadPrompts() {
+    api('api/prompts')
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (d) {
+        if (d) {
+          applyPrompts(d.items || []);
+        }
+      })
+      .catch(function () {});
+  }
+
   function loadConfig() {
     return api('api/config')
       .then(function (r) {
@@ -513,6 +1001,7 @@
         grid.style.setProperty('--tracks', (c.columns || 6) * 2);
         render();
         loadAlerts();
+        loadPrompts();
         return loadStates().then(function () {
           return true;
         });
@@ -553,6 +1042,8 @@
         applyState(d.entity_id, d.state);
       } else if (d.type === 'config') {
         loadConfig();
+      } else if (d.type === 'prompts') {
+        applyPrompts(d.items || []);
       }
     };
   }
@@ -880,9 +1371,13 @@
       connect();
       loadStates();
       loadAlerts();
+      loadPrompts();
       lastEvent = Date.now();
     }
   });
+
+  document.addEventListener('pointerdown', unlockAudio);
+  document.addEventListener('touchstart', unlockAudio);
 
   setInterval(loadAlerts, 30000);
   setInterval(function () {

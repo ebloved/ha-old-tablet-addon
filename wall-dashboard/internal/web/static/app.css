@@ -516,3 +516,373 @@ main {
   font-size: 16px;
   font-weight: 600;
 }
+
+/* ---- remote prompts ---------------------------------------------------- */
+
+.prompt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  margin-right: 10px;
+  border-radius: 10px;
+  background: #3a2a12;
+  border: 1px solid #6b4a1d;
+  color: #f0c36a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.prompt-badge[hidden] {
+  display: none;
+}
+
+.prompt-overlay {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.prompt-card {
+  width: 100%;
+  max-width: 560px;
+  max-height: 94vh;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.prompt-head {
+  flex: 0 0 auto;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.prompt-title {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.prompt-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  padding: 12px 16px 16px;
+}
+
+.prompt-context {
+  margin-bottom: 12px;
+  padding: 9px 11px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.prompt-body {
+  margin-bottom: 12px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.prompt-question {
+  margin-bottom: 16px;
+}
+
+.prompt-q-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.prompt-req {
+  color: #e08b8b;
+}
+
+.prompt-q-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.prompt-q-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prompt-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.prompt-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  padding: 9px 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+}
+
+.prompt-opt.sel {
+  border-color: var(--accent);
+  background: rgba(74, 168, 255, 0.14);
+}
+
+.prompt-opt-label {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.prompt-opt-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.prompt-permission {
+  margin-top: 4px;
+}
+
+.prompt-action {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.prompt-resources {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  max-height: 30vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.prompt-decisions {
+  display: flex;
+  gap: 8px;
+}
+
+.prompt-once,
+.prompt-no {
+  flex: 1 1 0;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.prompt-once {
+  background: #2f7a4a;
+}
+
+.prompt-no {
+  background: #8a3030;
+}
+
+.prompt-foot {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.prompt-primary,
+.prompt-secondary {
+  min-height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.prompt-primary {
+  flex: 1 1 0;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+
+.prompt-secondary {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
+/* ---- iframe tiles ------------------------------------------------------ */
+
+.t-iframe {
+  padding: 0;
+  overflow: hidden;
+  position: relative;
+  background: #000;
+}
+
+.t-iframe .frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.t-iframe .name {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  max-width: calc(100% - 52px);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #dfe8f3;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-open {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #dfe8f3;
+  font-size: 16px;
+  line-height: 32px;
+}
+
+.frame-overlay {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 150;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.frame-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.frame-title {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.frame-close {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.frame-full {
+  flex: 1 1 auto;
+  width: 100%;
+  border: 0;
+  background: #000;
+}
+
+@media (max-width: 520px) {
+  .prompt-foot {
+    flex-wrap: wrap;
+  }
+  .prompt-primary {
+    flex: 1 1 100%;
+    order: -1;
+  }
+  .prompt-secondary {
+    flex: 1 1 0;
+    padding: 0 8px;
+  }
+}
+
+.prompt-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}

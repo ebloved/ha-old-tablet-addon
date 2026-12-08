@@ -22,6 +22,7 @@ import (
 
 	"oldtabletdash/internal/config"
 	"oldtabletdash/internal/ha"
+	"oldtabletdash/internal/prompts"
 	"oldtabletdash/internal/rss"
 	"oldtabletdash/internal/theming"
 )
@@ -49,6 +50,9 @@ type Server struct {
 	rss *rss.Cache
 	log *slog.Logger
 
+	prompts      *prompts.Cache
+	promptsSound bool
+
 	ingress bool
 	httpc   *http.Client
 
@@ -60,17 +64,19 @@ type Server struct {
 	img   map[string]cachedImage
 }
 
-func New(cfg *config.Store, hac *ha.Client, rc *rss.Cache, log *slog.Logger, ingress bool) *Server {
+func New(cfg *config.Store, hac *ha.Client, rc *rss.Cache, pc *prompts.Cache, promptsSound bool, log *slog.Logger, ingress bool) *Server {
 	return &Server{
-		cfg:      cfg,
-		ha:       hac,
-		rss:      rc,
-		log:      log,
-		ingress:  ingress,
-		httpc:    &http.Client{Timeout: 20 * time.Second},
-		cam:      make(map[string]cachedCamera),
-		camLocks: make(map[string]*sync.Mutex),
-		img:      make(map[string]cachedImage),
+		cfg:          cfg,
+		ha:           hac,
+		rss:          rc,
+		log:          log,
+		prompts:      pc,
+		promptsSound: promptsSound,
+		ingress:      ingress,
+		httpc:        &http.Client{Timeout: 20 * time.Second},
+		cam:          make(map[string]cachedCamera),
+		camLocks:     make(map[string]*sync.Mutex),
+		img:          make(map[string]cachedImage),
 	}
 }
 
@@ -97,6 +103,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rss/image", s.feedImage)
 	mux.HandleFunc("GET /api/alerts", s.alerts)
 	mux.HandleFunc("GET /api/camera", s.camera)
+	mux.HandleFunc("GET /api/prompts", s.promptsList)
+	mux.HandleFunc("POST /api/prompts/reply", s.promptsReply)
+	mux.HandleFunc("POST /api/prompts/focus", s.promptsFocus)
 
 	if s.ingress {
 		mux.HandleFunc("GET /admin", s.adminPage)
@@ -209,13 +218,15 @@ func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 }
 
 type clientConfig struct {
-	Title       string          `json:"title"`
-	Theme       string          `json:"theme"`
-	ThemeMode   string          `json:"theme_mode,omitempty"`
-	Columns     int             `json:"columns"`
-	Device      string          `json:"device"`
-	Orientation string          `json:"orientation"`
-	Widgets     []config.Widget `json:"widgets"`
+	Title        string          `json:"title"`
+	Theme        string          `json:"theme"`
+	ThemeMode    string          `json:"theme_mode,omitempty"`
+	Columns      int             `json:"columns"`
+	Device       string          `json:"device"`
+	Orientation  string          `json:"orientation"`
+	Prompts      bool            `json:"prompts"`
+	PromptsSound bool            `json:"prompts_sound"`
+	Widgets      []config.Widget `json:"widgets"`
 }
 
 func (s *Server) config(w http.ResponseWriter, r *http.Request) {
@@ -226,13 +237,15 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.cfg.Get()
 	writeJSON(w, http.StatusOK, clientConfig{
-		Title:       cfg.Title,
-		Theme:       cfg.Theme,
-		ThemeMode:   cfg.ThemeMode,
-		Columns:     d.Columns,
-		Device:      d.Device,
-		Orientation: d.Orientation,
-		Widgets:     d.Widgets,
+		Title:        cfg.Title,
+		Theme:        cfg.Theme,
+		ThemeMode:    cfg.ThemeMode,
+		Columns:      d.Columns,
+		Device:       d.Device,
+		Orientation:  d.Orientation,
+		Prompts:      s.prompts != nil && s.prompts.Enabled(),
+		PromptsSound: s.promptsSound,
+		Widgets:      d.Widgets,
 	})
 }
 
@@ -252,6 +265,84 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) promptsList(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.dashboardFor(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	items := []prompts.Item{}
+	if s.prompts != nil {
+		items = s.prompts.Snapshot()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled": s.prompts != nil && s.prompts.Enabled(),
+		"items":   items,
+	})
+}
+
+func (s *Server) promptsReply(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.dashboardFor(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.prompts == nil || !s.prompts.Enabled() {
+		http.Error(w, "prompts disabled", http.StatusConflict)
+		return
+	}
+	var req struct {
+		ID      string         `json:"id"`
+		Answers map[string]any `json:"answers"`
+		Choice  string         `json:"choice"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	if err := s.prompts.Reply(ctx, req.ID, req.Answers, req.Choice); err != nil {
+		s.log.Warn("prompt reply failed", "id", req.ID, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) promptsFocus(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.dashboardFor(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.prompts == nil || !s.prompts.Enabled() {
+		http.Error(w, "prompts disabled", http.StatusConflict)
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return
+	}
+	if req.ID == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	url, ok, err := s.prompts.Focus(ctx, req.ID)
+	if err != nil {
+		s.log.Warn("prompt focus failed", "id", req.ID, "err", err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": ok, "url": url})
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
@@ -277,8 +368,20 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	cfgCh := s.cfg.Subscribe()
 	defer s.cfg.Unsubscribe(cfgCh)
 
+	var promptsCh chan struct{}
+	if s.prompts != nil && s.prompts.Enabled() {
+		promptsCh = s.prompts.Subscribe()
+		defer s.prompts.Unsubscribe(promptsCh)
+	}
+
 	fmt.Fprint(w, ": connected\n\n")
 	flusher.Flush()
+	if promptsCh != nil {
+		writeSSE(w, flusher, map[string]any{
+			"type":  "prompts",
+			"items": s.prompts.Snapshot(),
+		})
+	}
 
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
@@ -308,6 +411,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			writeSSE(w, flusher, map[string]any{"type": "config", "version": v})
+		case <-promptsCh:
+			writeSSE(w, flusher, map[string]any{
+				"type":  "prompts",
+				"items": s.prompts.Snapshot(),
+			})
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()

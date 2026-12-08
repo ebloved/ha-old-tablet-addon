@@ -6,6 +6,7 @@
     'ipad-10.2': { name: 'iPad 10.2" · 2160×1620', ratio: 4 / 3, cols: 6 },
     'ipad-10.9': { name: 'iPad 10.9" · 2360×1640', ratio: 2360 / 1640, cols: 7 },
     'ipad-12.9': { name: 'iPad 12.9" · 2732×2048', ratio: 4 / 3, cols: 8 },
+    'phone-4.7': { name: 'Телефон 4.7" · 750×1334', ratio: 750 / 1334, cols: 2 },
     'custom': { name: 'Свои пропорции · 4:3', ratio: 4 / 3, cols: 6 }
   };
 
@@ -222,6 +223,9 @@
   function autoName(w) {
     if (w.name) {
       return w.name;
+    }
+    if (w.type === 'iframe') {
+      return 'Страница';
     }
     var info = entityInfo(w.entity);
     if (info && info.name) {
@@ -494,6 +498,11 @@
       cp.className = 'cam-prev';
       cp.textContent = (w.name || w.entity || 'камера') + ' · снимок ' + (w.interval || 3) + ' с';
       tile.appendChild(cp);
+    } else if (w.type === 'iframe') {
+      var fp = document.createElement('div');
+      fp.className = 'cam-prev';
+      fp.textContent = (w.name || 'Страница') + ' · iframe';
+      tile.appendChild(fp);
     } else if (w.type === 'rss') {
       var rn = document.createElement('div');
       rn.className = 'name';
@@ -654,7 +663,10 @@
     setVal('e-feed', w.feed || '');
     setVal('e-limit', w.limit || 8);
     setVal('e-interval', w.interval || 3);
+    setVal('e-url', w.url || '');
+    setVal('e-sandbox', w.sandbox || '');
     $('e-images').checked = !!w.images;
+    $('e-same-origin').checked = !!w.same_origin;
     setVal('e-w', w.w || 1);
     setVal('e-h', w.h || 1);
     applyFieldState();
@@ -672,12 +684,15 @@
     if (!w) {
       return;
     }
-    $('e-entity').disabled = w.type === 'rss' || w.type === 'clock' || w.type === 'spacer';
+    $('e-entity').disabled = w.type === 'iframe' || w.type === 'rss' || w.type === 'clock' || w.type === 'spacer';
     $('e-entity').placeholder = w.type === 'alerts' ? 'необязательно: sensor.alerts' : 'light.kitchen';
     $('e-feed').disabled = w.type !== 'rss';
     $('e-limit').disabled = w.type !== 'rss';
     $('e-images').disabled = w.type !== 'rss';
     $('e-interval').disabled = w.type !== 'camera';
+    $('e-url').disabled = w.type !== 'iframe';
+    $('e-sandbox').disabled = w.type !== 'iframe';
+    $('e-same-origin').disabled = w.type !== 'iframe';
     $('e-w').max = dash().columns;
   }
 
@@ -1110,6 +1125,34 @@
     this.value = w.interval;
     markDirty();
     rerenderCanvas();
+  });
+
+  $('e-url').addEventListener('change', function () {
+    var w = dash().widgets[selected];
+    if (!w) {
+      return;
+    }
+    w.url = this.value.trim();
+    markDirty();
+    rerenderCanvas();
+  });
+
+  $('e-sandbox').addEventListener('change', function () {
+    var w = dash().widgets[selected];
+    if (!w) {
+      return;
+    }
+    w.sandbox = this.value.trim();
+    markDirty();
+  });
+
+  $('e-same-origin').addEventListener('change', function () {
+    var w = dash().widgets[selected];
+    if (!w) {
+      return;
+    }
+    w.same_origin = this.checked;
+    markDirty();
   });
 
   $('e-w').addEventListener('change', function () {

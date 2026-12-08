@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,6 +25,7 @@ var allowedTypes = map[string]bool{
 	"weather": true,
 	"alerts":  true,
 	"camera":  true,
+	"iframe":  true,
 	"spacer":  true,
 }
 
@@ -32,6 +34,7 @@ var devices = map[string]bool{
 	"ipad-10.2": true,
 	"ipad-10.9": true,
 	"ipad-12.9": true,
+	"phone-4.7": true,
 	"custom":    true,
 }
 
@@ -45,19 +48,22 @@ var themeModes = map[string]bool{
 var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 type Widget struct {
-	ID       string  `json:"id"`
-	Type     string  `json:"type"`
-	Entity   string  `json:"entity,omitempty"`
-	Name     string  `json:"name,omitempty"`
-	Feed     string  `json:"feed,omitempty"`
-	Limit    int     `json:"limit,omitempty"`
-	Interval int     `json:"interval,omitempty"`
-	Images   bool    `json:"images,omitempty"`
-	X        int     `json:"x"`
-	Y        int     `json:"y"`
-	W        float64 `json:"w"`
-	H        int     `json:"h"`
-	NewRow   bool    `json:"new_row,omitempty"`
+	ID         string  `json:"id"`
+	Type       string  `json:"type"`
+	Entity     string  `json:"entity,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Feed       string  `json:"feed,omitempty"`
+	Limit      int     `json:"limit,omitempty"`
+	Interval   int     `json:"interval,omitempty"`
+	Images     bool    `json:"images,omitempty"`
+	URL        string  `json:"url,omitempty"`
+	Sandbox    string  `json:"sandbox,omitempty"`
+	SameOrigin bool    `json:"same_origin,omitempty"`
+	X          int     `json:"x"`
+	Y          int     `json:"y"`
+	W          float64 `json:"w"`
+	H          int     `json:"h"`
+	NewRow     bool    `json:"new_row,omitempty"`
 }
 
 type Dashboard struct {
@@ -391,9 +397,26 @@ func sanitizeWidgets(widgets []Widget, columns int) []Widget {
 		w.Entity = strings.TrimSpace(w.Entity)
 		w.Name = strings.TrimSpace(w.Name)
 		w.Feed = strings.TrimSpace(w.Feed)
+		w.URL = strings.TrimSpace(w.URL)
+		w.Sandbox = strings.TrimSpace(w.Sandbox)
 
 		if !allowedTypes[w.Type] {
 			continue
+		}
+		if w.Type == "iframe" {
+			if !validFrameURL(w.URL) {
+				continue
+			}
+			if w.Sandbox == "" {
+				w.Sandbox = "allow-scripts allow-forms allow-popups"
+			}
+			if w.SameOrigin {
+				w.Sandbox += " allow-same-origin"
+			}
+			w.Sandbox = sanitizeSandbox(w.Sandbox)
+			if w.Name == "" {
+				w.Name = "Страница"
+			}
 		}
 		if w.Type == "entity" || w.Type == "sensor" || w.Type == "weather" || w.Type == "alerts" {
 			if w.Entity != "" && !entityRe.MatchString(w.Entity) {
@@ -516,6 +539,41 @@ func normalizeClock(v, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func validFrameURL(raw string) bool {
+	if raw == "" || len(raw) > 2048 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+func sanitizeSandbox(raw string) string {
+	allowed := map[string]bool{
+		"allow-scripts":     true,
+		"allow-forms":       true,
+		"allow-popups":      true,
+		"allow-same-origin": true,
+		"allow-modals":      true,
+		"allow-downloads":   true,
+		"allow-top-navigation-by-user-activation": true,
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, 4)
+	for _, part := range strings.Fields(raw) {
+		if allowed[part] && !seen[part] {
+			seen[part] = true
+			out = append(out, part)
+		}
+	}
+	if len(out) == 0 {
+		return "allow-scripts allow-forms allow-popups"
+	}
+	return strings.Join(out, " ")
 }
 
 func copyConfig(c Config) Config {

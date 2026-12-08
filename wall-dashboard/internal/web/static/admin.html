@@ -202,6 +202,7 @@
               <option value="weather">weather</option>
               <option value="alerts">alerts</option>
               <option value="camera">camera</option>
+              <option value="iframe">iframe</option>
               <option value="spacer">spacer</option>
             </select>
           </label>
@@ -221,6 +222,13 @@
           <label>Интервал, с
             <input id="e-interval" type="number" min="1" max="30">
           </label>
+          <label>URL страницы
+            <input id="e-url" placeholder="https://example.com/">
+          </label>
+          <label>Sandbox
+            <input id="e-sandbox" placeholder="allow-scripts allow-forms allow-popups">
+          </label>
+          <label class="check"><input id="e-same-origin" type="checkbox"> Разрешить same-origin</label>
           <div class="two">
             <label>Ширина
               <input id="e-w" type="number" min="0.5" max="12" step="0.5">

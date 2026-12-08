@@ -49,7 +49,72 @@ localStorage Safari. Внешние ссылки из RSS открываются
 | `weather` | текущая погода из `weather.*`: температура, условие, влажность, ветер |
 | `alerts` | алерты: авто-скан или сущность со списком проблем |
 | `camera` | снимок с `camera.*` раз в N секунд, тап — на весь экран |
+| `iframe` | HTTP(S)-страница в плитке; кнопка ⤢ открывает её на весь экран |
 | `spacer` | пустая плитка для отступа (дыры можно оставлять и без неё) |
+
+### iframe
+
+Виджет встраивает внешнюю страницу: Grafana, панель мониторинга, собственный
+экран. Поля: `url`, `name`, `sandbox`, `same_origin`, `w`, `h`.
+
+- по умолчанию `sandbox="allow-scripts allow-forms allow-popups"` — страница
+  изолирована и не видит origin дашборда;
+- `same_origin: true` добавляет `allow-same-origin`; нужно страницам, которые
+  ходят в свой API с cookies или читают `localStorage`;
+- если сайт запрещает встраивание (`X-Frame-Options` / `frame-ancestors`),
+  плитка покажет кнопку «Открыть в новой вкладке»;
+- страница грузится с `referrerpolicy="no-referrer"`, токен дашборда в неё не
+  попадает.
+
+### Удалённые запросы
+
+Поверх дашборда можно показывать нейтральные запросы с кнопками: вопрос с
+вариантами или подтверждение действия. Аддон не знает, кто их создал; он
+раз в `prompts_poll` секунд забирает список и рисует модалку.
+
+Опции аддона:
+
+| Опция | Что делает |
+|---|---|
+| `prompts_url` | базовый URL сервиса запросов, без `/pending` |
+| `prompts_token` | bearer-токен (хранится в `/data/options.json`) |
+| `prompts_poll` | период опроса, 1..60 с, по умолчанию 3 |
+| `prompts_sound` | короткий звук при новом запросе |
+
+Сервис должен отдавать:
+
+```json
+GET {prompts_url}/pending
+{"items":[
+  {"id":"server-a:form:frm_1","kind":"question","source":"server-a",
+   "session":"…","title":"Вопрос","context":"…",
+   "fields":[
+     {"key":"q1","type":"string","title":"Какой вариант?","required":true,
+      "options":[{"value":"a","label":"Вариант A"},
+                 {"value":"b","label":"Вариант B"}]}
+   ],
+   "link":"http://server-a/","open_session":true}
+]}
+```
+
+`kind` — `question` или `permission`. У вопроса есть `fields` (`string`,
+`multiselect`, `boolean`, `number`, `integer`); у подтверждения — `action`,
+`resources` и `choices` (`once` / `reject`).
+
+Ответы:
+
+```json
+POST {prompts_url}/reply
+{"id":"server-a:form:frm_1","answers":{"q1":"a"}}
+{"id":"server-a:permission:per_1","choice":"reject"}
+
+POST {prompts_url}/focus
+{"id":"server-a:form:frm_1"}
+```
+
+`open_session` и `link` — необязательные: кнопка «Открыть сессию» просит
+сервис поднять владельца запроса, а «В браузере» открывает `link`. Если
+`/focus` вернул `{"ok":false,"url":"…"}`, аддон оставляет ссылку на экране.
 
 ### Алерты
 
