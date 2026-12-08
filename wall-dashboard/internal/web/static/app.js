@@ -1379,6 +1379,19 @@
   document.addEventListener('pointerdown', unlockAudio);
   document.addEventListener('touchstart', unlockAudio);
 
+  if (promptBadge) {
+    promptBadge.addEventListener('click', function () {
+      if (!promptItems.length) {
+        return;
+      }
+      var item = promptItems[0];
+      delete promptDismissed[item.id];
+      promptShown = '';
+      promptAnswers = {};
+      renderPrompt(item);
+    });
+  }
+
   setInterval(loadAlerts, 30000);
   setInterval(function () {
     if (cfg && cfg.theme_mode === 'time') {

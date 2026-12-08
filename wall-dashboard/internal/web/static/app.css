@@ -530,8 +530,10 @@ main {
   background: #3a2a12;
   border: 1px solid #6b4a1d;
   color: #f0c36a;
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
+  cursor: pointer;
 }
 
 .prompt-badge[hidden] {
